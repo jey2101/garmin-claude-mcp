@@ -4,6 +4,8 @@ Connect your Garmin training data to Claude, and let Claude push structured work
 
 Claude reads your recent activities and wellness data, designs a workout, and writes it to your intervals.icu calendar. Intervals.icu syncs it to Garmin Connect, and it lands on your watch.
 
+> **About this fork:** based on [kbaudour/garmin-claude-mcp](https://github.com/kbaudour/garmin-claude-mcp). It adds two tools for detailed activity analysis, `getActivityIntervals` and `getActivityStreams` (see [Detailed activity data](#detailed-activity-data)), plus notes on writing workouts that sync cleanly to Garmin.
+
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/kbaudour/garmin-claude-mcp)
 
 ## Why it works this way
@@ -71,6 +73,34 @@ You will see a password page. Enter your `MCP_PASSWORD`. Once connected on web, 
 | `getActivityIntervals` | Per-interval/lap stats for one activity (pace, HR, cadence, power, stride) |
 | `getActivityStreams` | Second-by-second data for one activity, or summarised per 10 s / 30 s / minute / km |
 
+## Detailed activity data
+
+Both tools take an activity id from `getRecentActivities` (for example `i221708978`).
+
+**`getActivityIntervals`** returns one row per interval or lap: start and end time, moving time, distance, pace, grade-adjusted pace, average and max heart rate, cadence (steps/min), power, stride length, intensity and training load. Repeated intervals are also summarised as groups. Use it for rep-by-rep analysis of interval and race-pace sessions.
+
+**`getActivityStreams`** returns the recorded data over time, as compact columns and rows:
+
+| `resolution` | What you get |
+| --- | --- |
+| `second` | Every recorded point (large: about 3,600 rows per hour) |
+| `10s`, `30s`, `minute` (default) | Averages per time bucket, plus the highest heart rate in each bucket |
+| `km` | Per-kilometre splits with split time and pace from the split time |
+
+Optional `startSec` and `endSec` limit the data to part of the activity, for example minutes 10 to 20 (`startSec: 600, endSec: 1200`).
+
+Columns appear only when the activity recorded them: distance, pace, heart rate, cadence (steps/min), power, altitude, ground contact time (ms), vertical oscillation (cm) and step length (m).
+
+## Tips for workouts that sync well to Garmin
+
+- **Pace targets need a threshold pace.** Set one in intervals.icu (Settings, Run sport settings). Without it, pace steps arrive on the watch with no target, while heart rate targets still work.
+- **Heart rate targets:** write them as a percentage of threshold heart rate, for example `- 30m 81-90% LTHR`.
+- **Pace targets:** absolute paces work once threshold pace is set, for example `- 2km 5:35-5:45/km Pace`. The watch may show the middle of the range.
+- **Repeats:** a header line such as `Main Set 2x` followed by the steps to repeat.
+- **Strength workouts:** use type `WeightTraining` and put the exercise name before the duration, for example `- Squats x12 60s`. Avoid numbers with time units inside the name (`Side plank 30s each side 60s` is read as a 30-second step).
+- **Garmin Connect hides the steps** of workouts sent by partner apps. The steps show on the watch and in intervals.icu.
+- **Editing:** these workouts are read-only in Garmin Connect. Edit them in intervals.icu (Chrome or Firefox work better than Safari) or ask Claude to update them.
+
 ## First prompt to try
 
 ```
@@ -91,6 +121,7 @@ Then open Garmin Connect and check tomorrow's date.
 - **Claude's free plan allows one custom connector.** This uses that slot.
 - **The password page has no rate limiting and no CSRF token.** It is a single-user server behind a random 64 character password. Fine for that. Not production auth.
 - **`updateWorkout` and `deleteEvent` are lightly tested.** The read tools and `createWorkout` are confirmed working end to end, watch included.
+- **`getActivityIntervals` and `getActivityStreams` are new in this fork.** Large `second` results can be big; prefer `minute`, `km` or a `startSec`/`endSec` window unless you need every point.
 - **Token refresh over long periods is untested.** If the connector goes stale, reconnecting takes a few seconds.
 - **Anyone with your worker URL sees the password page.** They cannot get further without the password, but the URL is not secret.
 
