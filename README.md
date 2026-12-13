@@ -74,6 +74,7 @@ You will see a password page. Enter your `MCP_PASSWORD`. Once connected on web, 
 | `getActivityStreams` | Second-by-second data for one activity, or summarised per 10 s / 30 s / minute / km |
 | `getWatchSettings` | The heart rate settings the watch used for one activity (max, resting and threshold HR, zone method and zone limits), read from the original Garmin file |
 | `getAthleteSettings` | The settings stored in intervals.icu: threshold HR, max HR, HR zones, threshold pace and pace zones per sport, plus resting HR and weight |
+| `updateSportSettings` | Changes the settings stored in intervals.icu for one sport: HR zones (top bpm of each zone), LTHR, max HR, threshold pace. Changes intervals.icu's charts and targets, not the watch |
 | `getEvents` | Calendar events between two dates, past dates included, to compare planned and completed workouts |
 | `getPaceCurve` | Best efforts (400 m, 1 km, mile, 3 km, 5 km, 10 km, half, marathon) over chosen periods, e.g. the last 42 days vs the last year |
 

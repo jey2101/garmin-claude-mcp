@@ -234,6 +234,58 @@ export class MyMCP extends McpAgent {
     );
 
     this.server.tool(
+      "updateSportSettings",
+      {
+        type: z.string().optional().describe("Sport type whose settings to change, default 'Run'"),
+        hrZones: z
+          .array(z.number())
+          .optional()
+          .describe(
+            "Top bpm of each HR zone, ascending; the last value is the top of the last zone (usually max HR). E.g. [130,144,157,171,190] = Z1 <=130, Z2 131-144, Z3 145-157, Z4 158-171, Z5 172-190",
+          ),
+        hrZoneNames: z.array(z.string()).optional().describe("Optional names, one per zone"),
+        lthr: z.number().optional().describe("Lactate threshold HR, bpm"),
+        maxHr: z.number().optional().describe("Max HR, bpm"),
+        thresholdPacePerKm: z.string().optional().describe("Threshold pace as m:ss per km, e.g. '5:40'"),
+      },
+      async ({ type = "Run", hrZones, hrZoneNames, lthr, maxHr, thresholdPacePerKm }) => {
+        const a = await this.icu(`/athlete/${athlete}`);
+        const sports: any[] = Array.isArray(a?.sportSettings) ? a.sportSettings : [];
+        const s = sports.find((x: any) => Array.isArray(x.types) && x.types.includes(type));
+        if (!s) throw new Error(`No sport settings found for type '${type}'`);
+
+        const body: Record<string, unknown> = {};
+        if (hrZones) {
+          if (hrZones.some((v, i) => i > 0 && v <= hrZones[i - 1])) throw new Error("hrZones must be ascending");
+          body.hr_zones = hrZones;
+          if (hrZoneNames) {
+            if (hrZoneNames.length !== hrZones.length) throw new Error("hrZoneNames needs one name per zone");
+            body.hr_zone_names = hrZoneNames;
+          }
+        }
+        if (lthr !== undefined) body.lthr = lthr;
+        if (maxHr !== undefined) body.max_hr = maxHr;
+        if (thresholdPacePerKm !== undefined) {
+          const m = /^(\d{1,2}):([0-5]\d)$/.exec(thresholdPacePerKm.trim());
+          if (!m) throw new Error("thresholdPacePerKm must look like '5:40'");
+          body.threshold_pace = 1000 / (Number(m[1]) * 60 + Number(m[2]));
+        }
+        if (!Object.keys(body).length) throw new Error("Nothing to change");
+
+        const before = { hr_zones: s.hr_zones ?? null, lthr: s.lthr ?? null, max_hr: s.max_hr ?? null, threshold_pace_per_km: paceFromSpeed(s.threshold_pace) };
+        const u = await this.icu(`/athlete/${athlete}/sport-settings/${s.id}`, { method: "PUT", body: JSON.stringify(body) });
+        const after = {
+          hr_zones: u?.hr_zones ?? null,
+          hr_zone_names: u?.hr_zone_names ?? null,
+          lthr: u?.lthr ?? null,
+          max_hr: u?.max_hr ?? null,
+          threshold_pace_per_km: paceFromSpeed(u?.threshold_pace),
+        };
+        return { content: [{ type: "text", text: JSON.stringify({ sportSettingsId: s.id, types: s.types, before, after }) }] };
+      },
+    );
+
+    this.server.tool(
       "getEvents",
       {
         oldest: z.string().describe("First day, YYYY-MM-DD (can be in the past)"),
