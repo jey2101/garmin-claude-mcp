@@ -201,6 +201,84 @@ export class MyMCP extends McpAgent {
     );
 
     this.server.tool(
+      "getAthleteSettings",
+      {},
+      async () => {
+        const a = await this.icu(`/athlete/${athlete}`);
+        const sports: any[] = Array.isArray(a?.sportSettings) ? a.sportSettings : [];
+        const sportSettings = sports.map((s: any) => ({
+          id: s.id ?? null,
+          types: s.types ?? null,
+          lthr: s.lthr ?? null,
+          max_hr: s.max_hr ?? null,
+          hr_zones: s.hr_zones ?? null,
+          hr_zone_names: s.hr_zone_names ?? null,
+          hr_load_type: s.hr_load_type ?? null,
+          threshold_pace_per_km: paceFromSpeed(s.threshold_pace),
+          threshold_pace_mps: s.threshold_pace ?? null,
+          pace_units: s.pace_units ?? null,
+          pace_zones_pct: s.pace_zones ?? null,
+          pace_zone_names: s.pace_zone_names ?? null,
+          pace_load_type: s.pace_load_type ?? null,
+          ftp: s.ftp ?? null,
+        }));
+        const result = {
+          athleteId: a?.id ?? athlete,
+          resting_hr: a?.icu_resting_hr ?? null,
+          weight_kg: a?.icu_weight ?? null,
+          timezone: a?.timezone ?? null,
+          sportSettings,
+        };
+        return { content: [{ type: "text", text: JSON.stringify(result) }] };
+      },
+    );
+
+    this.server.tool(
+      "getEvents",
+      {
+        oldest: z.string().describe("First day, YYYY-MM-DD (can be in the past)"),
+        newest: z.string().optional().describe("Last day, YYYY-MM-DD. Default: same as oldest"),
+      },
+      async ({ oldest, newest }) => {
+        const to = newest ?? oldest;
+        const data = await this.icu(
+          `/athlete/${athlete}/events?oldest=${encodeURIComponent(oldest)}&newest=${encodeURIComponent(to)}`,
+        );
+        return { content: [{ type: "text", text: JSON.stringify(data) }] };
+      },
+    );
+
+    this.server.tool(
+      "getPaceCurve",
+      {
+        curves: z
+          .string()
+          .optional()
+          .describe(
+            "Comma-separated periods, e.g. '42d', '90d', '1y', 'all', or 'r.2026-06-01.2026-12-31' for a date range. Default '42d,1y'.",
+          ),
+        type: z.string().optional().describe("Sport type, default 'Run'"),
+      },
+      async ({ curves = "42d,1y", type = "Run" }) => {
+        const data = await this.icu(
+          `/athlete/${athlete}/pace-curves.json?type=${encodeURIComponent(type)}&curves=${encodeURIComponent(curves)}`,
+        );
+        const list: any[] = Array.isArray(data?.list) ? data.list : Array.isArray(data) ? data : [];
+        if (!list.length) {
+          return { content: [{ type: "text", text: JSON.stringify({ note: "No pace curve data returned", raw: data }) }] };
+        }
+        const result = list.map((c: any) => ({
+          id: c.id ?? null,
+          label: c.label ?? null,
+          start: c.start_date_local ?? null,
+          end: c.end_date_local ?? null,
+          best_efforts: bestEfforts(c),
+        }));
+        return { content: [{ type: "text", text: JSON.stringify({ type, curves: result }) }] };
+      },
+    );
+
+    this.server.tool(
       "deleteEvent",
       { eventId: z.number().describe("Event ID from listUpcomingEvents") },
       async ({ eventId }) => {
@@ -212,6 +290,42 @@ export class MyMCP extends McpAgent {
 }
 
 // ---------- helpers for intervals and streams ----------
+
+const EFFORT_DISTANCES: [string, number][] = [
+  ["400m", 400],
+  ["1km", 1000],
+  ["1mile", 1609.34],
+  ["3km", 3000],
+  ["5km", 5000],
+  ["10km", 10000],
+  ["half", 21097.5],
+  ["marathon", 42195],
+];
+
+// A pace curve holds parallel arrays: distance (m) and best time (s) for that distance,
+// plus the activity it came from. Report the standard race distances that the curve reaches.
+function bestEfforts(curve: any) {
+  const dist: number[] = Array.isArray(curve?.distance) ? curve.distance : [];
+  const secs: number[] = Array.isArray(curve?.values) ? curve.values : Array.isArray(curve?.secs) ? curve.secs : [];
+  const acts: any[] = Array.isArray(curve?.activity_id) ? curve.activity_id : [];
+  const out: Record<string, unknown> = {};
+  if (!dist.length || dist.length !== secs.length) return out;
+  for (const [label, d] of EFFORT_DISTANCES) {
+    // first point at or beyond the target distance (distances are ascending)
+    const i = dist.findIndex((x) => typeof x === "number" && x >= d - 0.5);
+    if (i < 0 || typeof secs[i] !== "number") continue;
+    // scale time to the exact target distance if the point overshoots slightly
+    const t = dist[i] > d ? (secs[i] * d) / dist[i] : secs[i];
+    const s = Math.round(t);
+    out[label] = {
+      time: `${Math.floor(s / 3600) ? Math.floor(s / 3600) + ":" : ""}${String(Math.floor((s % 3600) / 60)).padStart(Math.floor(s / 3600) ? 2 : 1, "0")}:${String(s % 60).padStart(2, "0")}`,
+      seconds: s,
+      pace_per_km: paceFromSpeed(d / t),
+      activity_id: acts[i] ?? null,
+    };
+  }
+  return out;
+}
 
 function round(v: unknown, digits: number): number | null {
   if (typeof v !== "number" || !Number.isFinite(v)) return null;
