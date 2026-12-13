@@ -68,6 +68,8 @@ You will see a password page. Enter your `MCP_PASSWORD`. Once connected on web, 
 | `createWorkout` | Writes a structured workout, which syncs to Garmin |
 | `updateWorkout` | Edits an existing planned workout |
 | `deleteEvent` | Removes a planned workout |
+| `getActivityIntervals` | Per-interval/lap stats for one activity (pace, HR, cadence, power, stride) |
+| `getActivityStreams` | Second-by-second data for one activity, or summarised per 10 s / 30 s / minute / km |
 
 ## First prompt to try
 
