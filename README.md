@@ -4,7 +4,7 @@ Connect your Garmin training data to Claude, and let Claude push structured work
 
 Claude reads your recent activities and wellness data, designs a workout, and writes it to your intervals.icu calendar. Intervals.icu syncs it to Garmin Connect, and it lands on your watch.
 
-> **About this fork:** based on [kbaudour/garmin-claude-mcp](https://github.com/kbaudour/garmin-claude-mcp). It adds two tools for detailed activity analysis, `getActivityIntervals` and `getActivityStreams` (see [Detailed activity data](#detailed-activity-data)), plus notes on writing workouts that sync cleanly to Garmin.
+> **About this fork:** based on [kbaudour/garmin-claude-mcp](https://github.com/kbaudour/garmin-claude-mcp). It adds tools for detailed activity analysis (`getActivityIntervals`, `getActivityStreams`) and for checking the watch's heart rate settings (`getWatchSettings`) (see [Detailed activity data](#detailed-activity-data)), plus notes on writing workouts that sync cleanly to Garmin.
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/kbaudour/garmin-claude-mcp)
 
@@ -72,6 +72,7 @@ You will see a password page. Enter your `MCP_PASSWORD`. Once connected on web, 
 | `deleteEvent` | Removes a planned workout |
 | `getActivityIntervals` | Per-interval/lap stats for one activity (pace, HR, cadence, power, stride) |
 | `getActivityStreams` | Second-by-second data for one activity, or summarised per 10 s / 30 s / minute / km |
+| `getWatchSettings` | The heart rate settings the watch used for one activity (max, resting and threshold HR, zone method and zone limits), read from the original Garmin file |
 
 ## Detailed activity data
 
@@ -90,6 +91,8 @@ Both tools take an activity id from `getRecentActivities` (for example `i2217089
 Optional `startSec` and `endSec` limit the data to part of the activity, for example minutes 10 to 20 (`startSec: 600, endSec: 1200`).
 
 Columns appear only when the activity recorded them: distance, pace, heart rate, cadence (steps/min), power, altitude, ground contact time (ms), vertical oscillation (cm) and step length (m).
+
+**`getWatchSettings`** reads the activity's original FIT file and returns the heart rate settings the watch was using: max, resting and threshold heart rate, the zone method (% max HR, % HRR or % LTHR) and the top of each zone. Useful to spot Garmin's auto-detection quietly changing your zones. Activities imported from other devices as TCX/GPX return a "not a FIT file" message.
 
 ## Tips for workouts that sync well to Garmin
 

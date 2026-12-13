@@ -179,6 +179,28 @@ export class MyMCP extends McpAgent {
     );
 
     this.server.tool(
+      "getWatchSettings",
+      {
+        activityId: z
+          .string()
+          .describe("Activity id from getRecentActivities (a run recorded on the watch), e.g. 'i221708978'"),
+      },
+      async ({ activityId }) => {
+        const res = await fetch(`${BASE}/activity/${encodeURIComponent(activityId)}/file`, {
+          headers: { Authorization: this.authHeader() },
+        });
+        if (!res.ok) throw new Error(`intervals.icu ${res.status}: ${await res.text()}`);
+        let bytes = new Uint8Array(await res.arrayBuffer());
+        if (bytes[0] === 0x1f && bytes[1] === 0x8b) {
+          const ds = new Response(bytes).body!.pipeThrough(new DecompressionStream("gzip"));
+          bytes = new Uint8Array(await new Response(ds).arrayBuffer());
+        }
+        const settings = readFitSettings(bytes);
+        return { content: [{ type: "text", text: JSON.stringify({ activityId, ...settings }) }] };
+      },
+    );
+
+    this.server.tool(
       "deleteEvent",
       { eventId: z.number().describe("Event ID from listUpcomingEvents") },
       async ({ eventId }) => {
@@ -358,6 +380,160 @@ function summarizeStreams(
       "t_s = seconds from start (bucket start for time buckets). pace from average speed. " +
       "cadence in steps/min. hr_max = highest value in the bucket.",
     rows,
+  };
+}
+
+// ---------- minimal FIT reader for the watch's heart rate settings ----------
+// Reads only the few messages needed and skips everything else, so it stays fast.
+
+const BASE_SIZES: Record<number, number> = {
+  0x00: 1, 0x01: 1, 0x02: 1, 0x83: 2, 0x84: 2, 0x85: 4, 0x86: 4, 0x07: 1,
+  0x88: 4, 0x89: 8, 0x0a: 1, 0x8b: 2, 0x8c: 4, 0x0d: 1, 0x8e: 8, 0x8f: 8, 0x90: 8,
+};
+const INVALID: Record<number, number> = {
+  0x00: 0xff, 0x01: 0x7f, 0x02: 0xff, 0x83: 0x7fff, 0x84: 0xffff, 0x85: 0x7fffffff,
+  0x86: 0xffffffff, 0x0a: 0, 0x8b: 0, 0x8c: 0, 0x0d: 0xff,
+};
+const HR_CALC: Record<number, string> = {
+  0: "custom",
+  1: "percent_max_hr",
+  2: "percent_hrr",
+  3: "percent_lthr",
+};
+// global message number -> field numbers we want
+const WANTED: Record<number, number[]> = {
+  0: [1, 2, 4], // file_id: manufacturer, product, time_created
+  3: [8, 9, 11], // user_profile: resting HR, default max running HR, default max HR
+  7: [1, 2, 5], // zones_target: max HR, threshold HR, hr calc type
+  8: [1, 254], // hr_zone: high bpm, message index
+  216: [0, 6, 10, 11, 12, 13], // time_in_zone: reference msg, hr zone boundaries, calc type, max, resting, threshold
+};
+
+type FitField = { num: number; size: number; base: number };
+type FitDef = { global: number; little: boolean; fields: FitField[]; devSize: number };
+
+function readNumber(dv: DataView, off: number, base: number, little: boolean): number | null {
+  let v: number;
+  switch (base) {
+    case 0x01: v = dv.getInt8(off); break;
+    case 0x83: v = dv.getInt16(off, little); break;
+    case 0x84: case 0x8b: v = dv.getUint16(off, little); break;
+    case 0x85: v = dv.getInt32(off, little); break;
+    case 0x86: case 0x8c: v = dv.getUint32(off, little); break;
+    case 0x88: v = dv.getFloat32(off, little); break;
+    case 0x89: v = dv.getFloat64(off, little); break;
+    default: v = dv.getUint8(off);
+  }
+  return INVALID[base] !== undefined && v === INVALID[base] ? null : v;
+}
+
+function readField(dv: DataView, off: number, f: FitField, little: boolean): number | number[] | null {
+  const unit = BASE_SIZES[f.base] ?? 1;
+  const count = Math.max(1, Math.floor(f.size / unit));
+  if (count === 1) return readNumber(dv, off, f.base, little);
+  const out: number[] = [];
+  for (let i = 0; i < count; i++) {
+    const v = readNumber(dv, off + i * unit, f.base, little);
+    if (v !== null) out.push(v);
+  }
+  return out;
+}
+
+function readFitSettings(bytes: Uint8Array) {
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (bytes.length < 14) return { error: "File too small to be a FIT file" };
+  const headerSize = bytes[0];
+  const sig = String.fromCharCode(bytes[8], bytes[9], bytes[10], bytes[11]);
+  if (sig !== ".FIT") return { error: "Not a FIT file (the original file may be TCX/GPX, e.g. an imported Apple Watch run)" };
+  const dataSize = dv.getUint32(4, true);
+  const end = Math.min(bytes.length, headerSize + dataSize);
+
+  const defs: Record<number, FitDef> = {};
+  const found: Record<number, Record<number, number | number[] | null>[]> = {};
+  let off = headerSize;
+  try {
+    while (off < end) {
+      const h = bytes[off++];
+      if (h & 0x80) {
+        // compressed timestamp header: data message with local type in bits 5-6
+        const def = defs[(h >> 5) & 0x03];
+        if (!def) break;
+        off += collect(def, off);
+        continue;
+      }
+      const local = h & 0x0f;
+      if (h & 0x40) {
+        const little = bytes[off + 1] === 0;
+        const global = dv.getUint16(off + 2, little);
+        const n = bytes[off + 4];
+        off += 5;
+        const fields: FitField[] = [];
+        for (let i = 0; i < n; i++, off += 3) fields.push({ num: bytes[off], size: bytes[off + 1], base: bytes[off + 2] });
+        let devSize = 0;
+        if (h & 0x20) {
+          const nd = bytes[off++];
+          for (let i = 0; i < nd; i++, off += 3) devSize += bytes[off + 1];
+        }
+        defs[local] = { global, little, fields, devSize };
+      } else {
+        const def = defs[local];
+        if (!def) break;
+        off += collect(def, off);
+      }
+    }
+  } catch {
+    // truncated file: return what was read so far
+  }
+
+  function collect(def: FitDef, start: number): number {
+    let p = start;
+    const want = WANTED[def.global];
+    const rec: Record<number, number | number[] | null> = {};
+    for (const f of def.fields) {
+      if (want && want.includes(f.num)) rec[f.num] = readField(dv, p, f, def.little);
+      p += f.size;
+    }
+    p += def.devSize;
+    if (want) (found[def.global] ??= []).push(rec);
+    return p - start;
+  }
+
+  const first = (g: number) => found[g]?.[0] ?? {};
+  const fileId = first(0);
+  const profile = first(3);
+  const zt = first(7);
+  const hrZones = (found[8] ?? [])
+    .filter((z) => typeof z[1] === "number")
+    .sort((a, b) => Number(a[254] ?? 0) - Number(b[254] ?? 0))
+    .map((z) => z[1]);
+  // time_in_zone for the whole session (reference message 18 = session), else the last one
+  const tizList = found[216] ?? [];
+  const tiz = tizList.find((t) => t[0] === 18) ?? tizList[tizList.length - 1] ?? {};
+  const calc = (v: unknown) => (typeof v === "number" ? HR_CALC[v] ?? `type_${v}` : null);
+
+  return {
+    device: {
+      manufacturer: fileId[1] ?? null,
+      product: fileId[2] ?? null,
+      recorded:
+        typeof fileId[4] === "number" ? new Date((fileId[4] + 631065600) * 1000).toISOString() : null,
+    },
+    session_settings: {
+      max_hr: tiz[11] ?? zt[1] ?? null,
+      resting_hr: tiz[12] ?? profile[8] ?? null,
+      threshold_hr: tiz[13] ?? zt[2] ?? null,
+      hr_zone_method: calc(tiz[10] ?? zt[5]),
+      hr_zone_upper_bounds: Array.isArray(tiz[6]) && tiz[6].length ? tiz[6] : hrZones.length ? hrZones : null,
+    },
+    zones_target: { max_hr: zt[1] ?? null, threshold_hr: zt[2] ?? null, hr_zone_method: calc(zt[5]) },
+    user_profile: {
+      resting_hr: profile[8] ?? null,
+      default_max_running_hr: profile[9] ?? null,
+      default_max_hr: profile[11] ?? null,
+    },
+    notes:
+      "Values the watch stored in this activity's original file. session_settings come from the " +
+      "session's time-in-zone record when present. Zone bounds list the top bpm of each zone.",
   };
 }
 
