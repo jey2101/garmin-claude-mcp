@@ -77,6 +77,7 @@ You will see a password page. Enter your `MCP_PASSWORD`. Once connected on web, 
 | `updateSportSettings` | Changes the settings stored in intervals.icu for one sport: HR zones (top bpm of each zone), LTHR, max HR, threshold pace. Changes intervals.icu's charts and targets, not the watch |
 | `getEvents` | Calendar events between two dates, past dates included, to compare planned and completed workouts |
 | `getPaceCurve` | Best efforts (400 m, 1 km, mile, 3 km, 5 km, 10 km, half, marathon) over chosen periods, e.g. the last 42 days vs the last year |
+| `getGear` | Distance, time and activity count for each pair of shoes tracked in intervals.icu, plus any distance reminders. Can also list other gear types and retired gear. Read-only |
 
 ## Detailed activity data
 
