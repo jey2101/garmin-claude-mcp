@@ -331,6 +331,29 @@ export class MyMCP extends McpAgent {
     );
 
     this.server.tool(
+      "getGear",
+      "List gear tracked in intervals.icu with total distance, time and number of activities. Shoes only by default. Read-only.",
+      {
+        type: z.string().optional().describe("Gear type, e.g. 'Shoes' or 'Bike', or 'all'. Default 'Shoes'"),
+        includeRetired: z.boolean().optional().describe("Also list retired gear, default false"),
+      },
+      async ({ type = "Shoes", includeRetired = false }) => {
+        const data = await this.icu(`/athlete/${athlete}/gear`);
+        if (!Array.isArray(data)) throw new Error("Unexpected gear response from intervals.icu");
+        const wanted = type.toLowerCase();
+        const ofType = data.filter((g: any) => wanted === "all" || String(g.type).toLowerCase() === wanted);
+        const shown = includeRetired ? ofType : ofType.filter((g: any) => !g.retired);
+        const result = {
+          type,
+          gear: shown.map(summarizeGear).sort((a, b) => (b.distance_km ?? 0) - (a.distance_km ?? 0)),
+          retired_hidden: ofType.length - shown.length,
+          ...(data.length ? {} : { note: "No gear is tracked in intervals.icu" }),
+        };
+        return { content: [{ type: "text", text: JSON.stringify(result) }] };
+      },
+    );
+
+    this.server.tool(
       "deleteEvent",
       { eventId: z.number().describe("Event ID from listUpcomingEvents") },
       async ({ eventId }) => {
@@ -383,6 +406,26 @@ function round(v: unknown, digits: number): number | null {
   if (typeof v !== "number" || !Number.isFinite(v)) return null;
   const f = 10 ** digits;
   return Math.round(v * f) / f;
+}
+
+// intervals.icu reports gear distances in metres and times in seconds.
+function summarizeGear(g: any) {
+  const km = (m: unknown) => (typeof m === "number" ? round(m / 1000, 1) : null);
+  const reminders: any[] = Array.isArray(g.reminders) ? g.reminders : [];
+  return {
+    id: g.id ?? null,
+    name: g.name ?? null,
+    type: g.type ?? null,
+    distance_km: km(g.distance),
+    hours: typeof g.time === "number" ? round(g.time / 3600, 1) : null,
+    activities: g.activities ?? null,
+    purchased: g.purchased ?? null,
+    retired: g.retired ?? null,
+    notes: g.notes ?? null,
+    distance_reminders: reminders
+      .filter((r) => typeof r.distance === "number" && r.distance > 0)
+      .map((r) => ({ name: r.name ?? null, limit_km: km(r.distance), used_km: km(r.distance_used) })),
+  };
 }
 
 function paceFromSpeed(mps: unknown): string | null {
